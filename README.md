@@ -23,7 +23,7 @@ The code is under the Apache License 2.0 (`LICENSE`). The fonts in
 `brand/fonts/` are under the SIL Open Font License (`brand/fonts/OFL.txt`, with
 each font's copyright in its own metadata).
 
-The licence does not cover the WANTED and MyCrew names and logos, or the livery
+The licence does not cover the WANTED, MyCrew and KNKTR names and logos, or the livery
 artwork they appear in. Those remain the property of their owners, all rights
 reserved. Airbus, Fenix, FlyByWire, FSLTL and Microsoft Flight Simulator belong
 to their owners; this project is not affiliated with them.
