@@ -43,7 +43,10 @@ SKIN = [n for names in PARTS.values() for n in names]
 # hangs off its stock node (as the kit's palette copies do), which also keeps
 # tail and wing decals right whatever origin those part models have.
 # x0_TAIL (fin + stabiliser) is fixed skin: the sim has no x0_TAIL node to attach to.
-STATIC = {"x0_FUSELAGE_1", "x0_FUSELAGE_2", "x0_HOOD", "x0_Hood_Cap", "x0_TAIL"}
+# Rudder and elevators: node-attached decals never showed close up (the doors
+# do), so they sit in model space too and do not follow the surface.
+STATIC = {"x0_FUSELAGE_1", "x0_FUSELAGE_2", "x0_HOOD", "x0_Hood_Cap", "x0_TAIL",
+          "x0_RUDDER", "x0_ELEVATOR", "x0_ELEVATOR_TRIM"}
 # The far LODs (LIVERY_LOD01+) are matched to the stock model's lower LODs,
 # which have no door/rudder nodes: node-attached decals there land at the
 # model origin. C172_ALL_STATIC=1 exports every decal in model space for them.
