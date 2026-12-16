@@ -46,7 +46,10 @@ SKIN = [n for names in PARTS.values() for n in names]
 # Rudder and elevators: node-attached decals never showed close up (the doors
 # do), so they sit in model space too and do not follow the surface.
 STATIC = {"x0_FUSELAGE_1", "x0_FUSELAGE_2", "x0_HOOD", "x0_Hood_Cap", "x0_TAIL",
-          "x0_RUDDER", "x0_ELEVATOR", "x0_ELEVATOR_TRIM"}
+          "x0_RUDDER", "x0_ELEVATOR", "x0_ELEVATOR_TRIM",
+          # The copilot door lives in its own stock model, not the airframe:
+          # attached decals land elsewhere, so it is model space too.
+          "x0_Door_CoPilot_Out", "x0_Door_Copilot_HingeUp_Out", "x0_Door_Copilot_HingeDown_Out"}
 # The far LODs (LIVERY_LOD01+) are matched to the stock model's lower LODs,
 # which have no door/rudder nodes: node-attached decals there land at the
 # model origin. C172_ALL_STATIC=1 exports every decal in model space for them.
