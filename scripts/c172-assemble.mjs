@@ -3,13 +3,14 @@
 //   node scripts/c172-assemble.mjs <compiled GroundVehicles dir> <out package dir>
 // Env: BRAND (design prefix), OWNER (livery folder and name prefix),
 // LIVERIES ("v:REG:Name v:REG:Name ..."). Thumbnails from work/c172/verify.
-import { cpSync, existsSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { ROOT } from "../designs/common.mjs";
 
 const [built, out] = process.argv.slice(2);
 const { BRAND, OWNER, LIVERIES } = process.env;
 const liveries = LIVERIES.split(/ (?=[a-z]:)/).map((l) => l.split(":"));
+const LODS = [1, 2, 3];
 const BASE = `SimObjects/Airplanes/asobo_c172sp_g1000/Liveries/${OWNER}`;
 
 rmSync(out, { recursive: true, force: true });
@@ -20,6 +21,16 @@ for (const [v, reg, name] of liveries) {
     if (!existsSync(src)) continue;
     mkdirSync(join(L, "model." + part), { recursive: true });
     for (const f of ["LIVERY_LOD00.gltf", "LIVERY_LOD00.bin"]) cpSync(join(src, f), join(L, "model." + part, f));
+    // With LOD00 only the decals vanished at a distance; LOD01..LOD03 fixed
+    // that. The stock lower LODs have no door/rudder nodes, so the airframe's
+    // far LODs use the all-model-space export (TMP_<v>_far).
+    const farSrc = part === "airframe" ? join(built, `TMP_${v}_far`, "model") : src;
+    const gltf = readFileSync(join(farSrc, "LIVERY_LOD00.gltf"), "utf8");
+    for (const n of LODS) {
+      const lod = `LIVERY_LOD0${n}`;
+      writeFileSync(join(L, "model." + part, lod + ".gltf"), gltf.split("LIVERY_LOD00.bin").join(lod + ".bin"));
+      cpSync(join(farSrc, "LIVERY_LOD00.bin"), join(L, "model." + part, lod + ".bin"));
+    }
   }
   cpSync(join(built, `TMP_${v}_airframe`, "texture"), join(L, "texture"), { recursive: true });
   cpSync(join(ROOT, "work/c172/verify", `${BRAND}172-${v}`, "thumbnail"), join(L, "thumbnail"), { recursive: true });
