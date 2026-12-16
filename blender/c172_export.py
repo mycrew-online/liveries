@@ -75,6 +75,7 @@ for atlas in c172.ATLASES:
     bsdf.inputs["Metallic"].default_value = 0.0
     mats[atlas] = m
 
+LIFT = 0.002  # metres the decal sits above the stock skin
 decals = {}
 for part, names in c172.PARTS.items():
     decals[part] = []
@@ -91,6 +92,11 @@ for part, names in c172.PARTS.items():
         bm = bmesh.new(); bm.from_mesh(me)
         bm.faces.ensure_lookup_table()
         bmesh.ops.delete(bm, geom=[bm.faces[i] for i in drop], context="FACES")
+        # Lift the decal off the stock skin so the two don't z-fight in the sim.
+        bm.normal_update()
+        lift = LIFT / (sum(src.matrix_world.to_scale()) / 3)
+        for v in bm.verts:
+            v.co += v.normal * lift
         bm.to_mesh(me); bm.free()
         if not me.polygons:
             bpy.data.meshes.remove(me)

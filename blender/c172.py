@@ -26,9 +26,14 @@ ATLASES = {
 # (locks, handles, wires, grille, gear fairing) keep the stock paint.
 PARTS = {
     "airframe": ["x0_FUSELAGE_1", "x0_FUSELAGE_2", "x0_HOOD", "x0_Hood_Cap", "x0_Hood_Oil_Cap",
-                 "x0_cargo_door", "x0_Pilot_Door_Out_1", "x0_Pilot_Door_HingeUp_Out", "x0_Pilot_Door_HingeDown_Out"],
-    "door_copilot": ["x0_Door_CoPilot_Out", "x0_Door_Copilot_HingeUp_Out", "x0_Door_Copilot_HingeDown_Out"],
-    "tail": ["x0_TAIL", "x0_RUDDER", "x0_ELEVATOR", "x0_ELEVATOR_TRIM"],
+                 "x0_cargo_door", "x0_Pilot_Door_Out_1", "x0_Pilot_Door_HingeUp_Out", "x0_Pilot_Door_HingeDown_Out",
+                 "x0_TAIL", "x0_RUDDER", "x0_ELEVATOR", "x0_ELEVATOR_TRIM",
+                 "x0_Door_CoPilot_Out", "x0_Door_Copilot_HingeUp_Out", "x0_Door_Copilot_HingeDown_Out"],
+    "door_copilot": [],
+    # The sim showed nothing from model.tail; node-attached decals in
+    # model.airframe (the pilot door) do show, so rudder, elevators and the
+    # copilot door go there too.
+    "tail": [],
     "wing_left": ["x0_WING_LEFT", "x0_FLAP_LEFT", "x0_AILERON_LEFT"],
     "wing_right": ["x0_WING_RIGHT", "x0_FLAP_RIGHT", "x0_AILERON_RIGHT"],
 }
@@ -37,7 +42,13 @@ SKIN = [n for names in PARTS.values() for n in names]
 # aircraft space, where the kit puts its registration panels. Everything else
 # hangs off its stock node (as the kit's palette copies do), which also keeps
 # tail and wing decals right whatever origin those part models have.
-STATIC = {"x0_FUSELAGE_1", "x0_FUSELAGE_2", "x0_HOOD", "x0_Hood_Cap"}
+# x0_TAIL (fin + stabiliser) is fixed skin: the sim has no x0_TAIL node to attach to.
+STATIC = {"x0_FUSELAGE_1", "x0_FUSELAGE_2", "x0_HOOD", "x0_Hood_Cap", "x0_TAIL"}
+# The far LODs (LIVERY_LOD01+) are matched to the stock model's lower LODs,
+# which have no door/rudder nodes: node-attached decals there land at the
+# model origin. C172_ALL_STATIC=1 exports every decal in model space for them.
+if os.environ.get("C172_ALL_STATIC") == "1":
+    STATIC = set(SKIN)
 # Horizontal surfaces take the plan-view artwork; the rest the side view.
 PLAN = re.compile(r"WING|FLAP|AILERON|ELEVATOR")
 

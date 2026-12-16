@@ -32,6 +32,9 @@ build)
 		rm -rf "work/c172/export/$d"
 		$B -b --factory-startup --python "$W/blender/c172_export.py" -- "$W/work/c172/tex/$d" "$W/work/c172/export/$d" | grep -E "EXPORTED|Error"
 		$B -b --python "$W/blender/c172_verify.py" -- "$W/work/c172/export/$d" "$W/work/c172/verify/$d" | grep -E "WORST|Error"
+		# Far LODs: every decal in model space (the stock lower LODs have no door nodes).
+		rm -rf "work/c172/export-far/$d"
+		C172_ALL_STATIC=1 $B -b --factory-startup --python "$W/blender/c172_export.py" -- "$W/work/c172/tex/$d" "$W/work/c172/export-far/$d" | grep -E "EXPORTED|Error"
 	done ;;
 sources)
 	each | while IFS=: read v reg name; do
@@ -66,8 +69,9 @@ compile)
 	rm -rf "$P"; mkdir -p "$P/PackageDefinitions"
 	groups=""
 	for v in $(each | cut -d: -f1); do
-		for part in airframe door_copilot tail; do
+		for part in airframe door_copilot tail far; do
 			src=work/c172/export/${BRAND}172-$v/model.$part
+			[ $part = far ] && src=work/c172/export-far/${BRAND}172-$v/model.airframe
 			[ -d "$src" ] || continue
 			n=TMP_${v}_$part d=$P/PackageSources/SimObjects/GroundVehicles/TMP_${v}_$part
 			mkdir -p "$d/model" "$d/texture"
