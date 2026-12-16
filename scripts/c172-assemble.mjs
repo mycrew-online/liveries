@@ -34,7 +34,7 @@ for (const [v, reg, name] of liveries) {
   }
   cpSync(join(built, `TMP_${v}_airframe`, "texture"), join(L, "texture"), { recursive: true });
   cpSync(join(ROOT, "work/c172/verify", `${BRAND}172-${v}`, "thumbnail"), join(L, "thumbnail"), { recursive: true });
-  writeFileSync(join(L, "livery.cfg"), `[Version]\nmajor = 1\nminor = 0\n\n[General]\nname = "${OWNER} ${name} ${reg}"\n\n[Selection]\nrequired_tags = "wheels"\n`);
+  writeFileSync(join(L, "livery.cfg"), `[Version]\nmajor = 1\nminor = 0\n\n[General]\nname = "${OWNER} ${name} ${reg}"\n`);
 }
 
 const files = [];
