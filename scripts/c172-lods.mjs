@@ -8,19 +8,31 @@
 // always about a pixel at the distance it is used, and has fewer triangles.
 import { readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
+import { simplify } from "./c172-simplify.mjs";
 
 // lift: metres off the skin on top of the export's 2 mm. swing: extra lift per
-// metre behind the hinge, so a slightly deflected surface stays under its
-// paint (tangent of the angle); the rudder has its own, see RUDDER. cell: vertices closer than this merge (0 keeps the full mesh).
-// thin: loose lumps (antennas, wicks) with less skin than this, m2, stay at
-// their real size: lifted all round they would swell. Specks are dropped.
+// metre behind the hinge (tangent of the angle) for paint that does not move
+// with its part. thin: loose lumps (antennas, wicks) with less skin than this,
+// m2, stay at their real size: lifted all round they would swell. Specks go.
 const SPECK = 0.002;
+// Measured on FSLTL's C172: the LOD03 body needs 10-15 mm, the last one 70 mm.
+// More lift than needed breaks up lettering. The stock C172 has bodies up to at
+// least LOD06, and a body without a matching LIVERY_LOD shows bare: beyond 52 m
+// the whole plane was white with LOD00..03 only.
+// part: lift for the rudder, elevator and ailerons, whose models get simpler
+// sooner. More than needed covers the lettering next to the rudder.
+// max: vertices in the whole layer. The sim's table (High): 150k from 60 % of the
+// screen height, 60k from 24 %, 30k from 12 %, 5k from 2 %, body included.
 export const LODS = {
-  0: { lift: 0.004, swing: 0.015, cell: 0 },
-  1: { lift: 0.015, swing: 0.03, cell: 0 },
-  2: { lift: 0.035, swing: 0.05, cell: 0.012, thin: 0.03 },
-  3: { lift: 0.07, swing: 0.08, cell: 0.025, thin: 0.03 },
+  0: { lift: 0.004, swing: 0.015 },
+  1: { lift: 0.01, part: 0.015, swing: 0.03 },
+  2: { lift: 0.012, part: 0.015, swing: 0.05, max: 110000 },
+  3: { lift: 0.015, part: 0.02, swing: 0.08, max: 60000 },
+  4: { lift: 0.025, swing: 0.08, max: 30000 },
+  5: { lift: 0.045, swing: 0.08, thin: 0.03, max: 14000, drop: 0.002 },
+  6: { lift: 0.07, swing: 0.08, thin: 0.03, max: 9000, drop: 0.005 },
 };
+LODS[7] = { ...LODS[6], max: 5000, drop: 0.01 };
 // The rudder is rarely straight in flight (seen live: one whole side bare in
 // cruise), so its paint clears this many degrees at every distance.
 export const RUDDER = Number(process.env.C172_RUDDER || 6);
@@ -55,6 +67,95 @@ export function read(gltf) {
 }
 
 const i8 = (b, o) => [b.readInt8(o) / 127, b.readInt8(o + 1) / 127, b.readInt8(o + 2) / 127];
+const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const cross = (u, v) => [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+const unit = (v, or = v) => { const l = Math.hypot(...v); return l ? v.map((c) => c / l) : or; };
+const main = (N) => { const a = N.map(Math.abs), d = a.indexOf(Math.max(...a)); return d * 2 + (N[d] > 0 ? 1 : 0); };
+
+// Decals are not sorted by depth: where lifted paint lies over other paint the
+// lower layer can be drawn on top (title broken at 45 m, stripe flickering at
+// the rudder foot). Lifted along the bare normals, the sides of every dent and
+// fold cross each other, so the paint is lifted along the body's smoothed
+// shape, averaged over a neighbourhood wider than the lift, and no further than
+// the stock bodies need.
+const shapes = new Map();
+// Every shape holds a whole model: let go of them once a part is written.
+export const forget = () => { shapes.clear(); light.clear(); };
+export const forgetShapes = () => shapes.clear();
+// The lighter meshes do not depend on the lift: one run per model gives them all.
+const light = new Map(), DROP = Object.fromEntries(Object.values(LODS).filter((o) => o.drop).map((o) => [o.max, o.drop])), BUDGETS = [...new Set(Object.values(LODS).map((o) => o.max).filter(Boolean))];
+function shape(gltf, { lift, swing, thin = 0, part = lift }, moving) {
+  const id = [gltf, lift, swing, thin, part, moving].join();
+  if (shapes.has(id)) return shapes.get(id);
+  const src = read(gltf), { buf, prims } = src, spots = new Map(), spot = (P) => P.map((c) => Math.round(c * 5000)).join();
+  for (const m of prims) {
+    m.used = [...new Set(m.idx)];
+    m.vert = new Map(m.used.map((k) => {
+      const o = k * m.stride, P = [0, 4, 8].map((d) => buf.readFloatLE(m.attrs.POSITION.off + o + d)), N = unit(i8(buf, m.attrs.NORMAL.off + o)), s = spot(P);
+      (spots.get(s) ?? spots.set(s, []).get(s)).push(N);
+      return [k, { P, N, s }];
+    }));
+  }
+  // The skin's normals, weighted by area, in cells by facing.
+  const R = Math.max(0.03, lift * 3), C = R / 2, field = new Map(), at = (x, y, z, d) => (((x + 512) * 1024 + y + 512) * 1024 + z + 512) * 6 + d;
+  for (const m of prims) for (let t = 0; t < m.idx.length; t += 3) {
+    const [a, b, c] = [0, 1, 2].map((d) => m.vert.get(m.idx[t + d])), u = sub(b.P, a.P), v = sub(c.P, a.P), F = cross(u, v), A = Math.hypot(...F);
+    if (!A) continue;
+    const N = F.map((x) => (dot(F, a.N) < 0 ? -x : x) / A), d = main(N), k = Math.min(12, Math.max(1, Math.ceil(Math.sqrt(A) / C))), W = A / (k * (k + 1));
+    for (let p = 0; p < k; p++) for (let q = 0; q < k - p; q++) {
+      const P = a.P.map((x, i) => x + ((p + 1 / 3) / k) * u[i] + ((q + 1 / 3) / k) * v[i]), key = at(...P.map((x) => Math.floor(x / C)), d);
+      let e = field.get(key); if (!e) field.set(key, (e = new Float64Array(7)));
+      for (let i = 0; i < 3; i++) { e[i] += N[i] * W; e[3 + i] += P[i] * W; }
+      e[6] += W;
+    }
+  }
+  const smooth = (P, N) => {
+    const [x, y, z] = P.map((c) => Math.floor(c / C)), S = [0, 0, 0];
+    for (let d = 0; d < 6; d++) {
+      if ((d & 1 ? 1 : -1) * N[d >> 1] < -0.6) continue;
+      for (let i = -2; i <= 2; i++) for (let j = -2; j <= 2; j++) for (let k = -2; k <= 2; k++) {
+        const e = field.get(at(x + i, y + j, z + k, d)); if (!e) continue;
+        const w = 1 - Math.hypot(e[3] / e[6] - P[0], e[4] / e[6] - P[1], e[5] / e[6] - P[2]) / R; if (w <= 0) continue;
+        const g = (e[0] * N[0] + e[1] * N[1] + e[2] * N[2]) / (Math.hypot(e[0], e[1], e[2]) || 1); if (g <= 0) continue;
+        S[0] += e[0] * w * g; S[1] += e[1] * w * g; S[2] += e[2] * w * g;
+      }
+    }
+    return unit(S, N);
+  };
+  const dirs = new Map();
+  for (const m of prims) {
+    // Paint that moves with its part needs no room for the movement.
+    const hinge = moving && MOVING.some((h) => h.re.test(m.node)) ? null : HINGE.find(([re]) => re.test(m.node));
+    // Loose bits, joined by position, and their skin area.
+    const bit = new Map(), area = new Map(), net = new Map();
+    if (thin) {
+      const up = new Map(), top = (s) => { while (up.get(s) !== s) { up.set(s, up.get(up.get(s))); s = up.get(s); } return s; };
+      for (const v of m.vert.values()) up.set(v.s, v.s);
+      for (let t = 0; t < m.idx.length; t += 3) { const [a, b, c] = [0, 1, 2].map((d) => m.vert.get(m.idx[t + d]).s); up.set(top(a), top(b)); up.set(top(b), top(c)); }
+      for (const [k, v] of m.vert) bit.set(k, top(v.s));
+      for (let t = 0; t < m.idx.length; t += 3) { const [a, b, c] = [0, 1, 2].map((d) => m.vert.get(m.idx[t + d]).P), s = bit.get(m.idx[t]), F = cross(sub(b, a), sub(c, a)); area.set(s, (area.get(s) || 0) + Math.hypot(...F) / 2); const w = net.get(s) ?? net.set(s, [0, 0, 0]).get(s); F.forEach((x, i) => { w[i] += x / 2; }); }
+    }
+    // A closed lump's faces cancel out, a flush panel's add up. The rudder tip
+    // is a small closed cap too, but part of the outline: it lifts.
+    const lumps = new Set([...area].filter(([s, a]) => a < (/RUDDER|TAIL/.test(m.node) ? 0.02 : thin) && Math.hypot(...net.get(s)) < 0.7 * a).map(([s]) => s));
+    const specks = new Set([...area].filter(([, a]) => a < SPECK).map(([s]) => s)), keepAll = specks.size === area.size;
+    for (const [k, v] of m.vert) {
+      const S = [0, 0, 0]; for (const M of spots.get(v.s)) if (dot(M, v.N) > 0.2) for (let i = 0; i < 3; i++) S[i] += M[i];
+      const E = unit(S, v.N), slim = thin && lumps.has(bit.get(k)), dk = v.s + "|" + E.map((c) => Math.round(c * 20)).join();
+      v.D = slim ? E : dirs.get(dk) ?? dirs.set(dk, smooth(v.P, E)).get(dk);
+      const far = (slim ? 0.004 : hinge ? part : lift) * Math.min(1.4, 1 / Math.max(0.5, dot(v.D, E)));
+      v.Q = v.P.map((c, i) => c + v.D[i] * far);
+      if (hinge && !slim) { const s = v.N[hinge[2]]; if (Math.abs(s) > 0.2) v.Q[hinge[2]] += Math.sign(s) * Math.abs(hinge[1](v.P) - v.P[2]) * (hinge[2] === 0 ? Math.max(swing, Math.tan((RUDDER * Math.PI) / 180)) : swing); }
+    }
+    m.keep = new Uint8Array(m.idx.length / 3).fill(1);
+    for (let t = 0; t < m.keep.length; t++) {
+      if (!keepAll && specks.has(bit.get(m.idx[t * 3]))) m.keep[t] = 0;
+    }
+  }
+  shapes.set(id, src);
+  return src;
+}
 
 // Keeps the nodes `keep` accepts and drops the other nodes and their meshes.
 function prune(g, keep) {
@@ -66,100 +167,44 @@ function prune(g, keep) {
   g.nodes = nodes; g.meshes = meshes;
 }
 
-// Writes <out>.gltf and <out>.bin from the full-detail far export.
-// keep: which nodes to write. attach: entries of MOVING, parts that hang off
-// their stock node and move with it.
-export function writeLod(gltf, out, { lift, swing, cell, thin = 0, keep = () => true, attach = [] }) {
-  const { g, buf, prims: every } = read(gltf), prims = every.filter((m) => keep(m.node));
+// Writes <out>.gltf and <out>.bin from a compiled export. keep: which nodes to
+// write. attach: entries of MOVING, parts that hang off their stock node and
+// move with it.
+// max: one of LODS' vertex budgets; unset = the full mesh. A part on its own
+// takes its budgets from steps: { vertices: smallest loose bit to keep, m2 }.
+export function writeLod(gltf, out, { lift, swing, thin, part, max, steps, keep = () => true, attach = [], moving = attach.length > 0 }) {
+  const src = shape(gltf, { lift, swing, thin, part }, moving), g = structuredClone(src.g), { buf } = src;
+  // Same order as read(): every node's primitives in turn.
+  // A part on its own (attach) gets a budget of its own.
+  const own = attach.length && max, pool = own ? src.prims.filter((m) => keep(m.node)) : src.prims, run = own ? gltf + pool.map((m) => m.node) + Object.entries(steps ?? { [max]: 0 }) : gltf;
+  if (max && !light.has(run)) light.set(run, own ? simplify({ buf, prims: pool }, Object.keys(steps ?? { [max]: 0 }).map(Number), steps) : simplify(src, BUDGETS, DROP));
+  const lists = max && light.get(run).get(max);
+  let n = 0; const all = g.nodes.flatMap((node) => g.meshes[node.mesh].primitives.map((p) => { const m = { ...src.prims[n], p }; const at = pool.indexOf(src.prims[n++]); if (lists && at >= 0) { m.idx = lists[at]; m.keep = null; } return m; })), prims = all.filter((m) => keep(m.node));
   prune(g, keep);
   const held = (name) => attach.find((h) => h.re.test(name));
   if (attach.length) {
     const free = g.nodes.map((n, i) => i).filter((i) => !held(g.nodes[i].name));
-    const own = g.scenes.filter((c) => c.extensions), owned = new Set(own.flatMap((c) => c.nodes));
+    const kept = g.scenes.filter((c) => c.extensions), owned = new Set(kept.flatMap((c) => c.nodes));
     const root = free.filter((i) => !owned.has(i));
-    g.scenes = [...(root.length ? [{ nodes: root }] : []), ...own.filter((c) => !c.nodes.some((i) => held(g.nodes[i].name))),
+    g.scenes = [...(root.length ? [{ nodes: root }] : []), ...kept.filter((c) => !c.nodes.some((i) => held(g.nodes[i].name))),
       ...g.nodes.flatMap((n, i) => (held(n.name) ? [{ nodes: [i], extensions: { ASOBO_unique_id: { id: held(n.name).id } } }] : []))];
   }
-  const box = [[9e9, 9e9, 9e9], [-9e9, -9e9, -9e9]];
-  const vtx = [], i16 = [], i32 = [], accessors = [];
+  const box = [[9e9, 9e9, 9e9], [-9e9, -9e9, -9e9]], vtx = [], i16 = [], i32 = [], accessors = [];
   let vBytes = 0, b16 = 0, b32 = 0, tris = 0;
-  // Lift direction: the mean normal of all vertices at one spot that face
-  // roughly the same way, so panels stay closed at soft edges while the two
-  // sides of a thin tail or wing edge still move apart.
-  const spots = new Map(), spot = (P) => P.map((c) => Math.round(c * 5000)).join();
   for (const m of prims) {
-    const pn = m.attrs.POSITION.off, nn = m.attrs.NORMAL.off;
-    m.used = [...new Set(m.idx)];
-    m.vert = new Map(m.used.map((k) => {
-      const o = k * m.stride, P = [0, 4, 8].map((d) => buf.readFloatLE(pn + o + d)), N = i8(buf, nn + o), l = Math.hypot(...N) || 1;
-      const v = { P, N: N.map((c) => c / l) }, s = spot(P);
-      (spots.get(s) ?? spots.set(s, []).get(s)).push(v.N);
-      return [k, v];
-    }));
-  }
-  for (const m of prims) {
-    // Paint that moves with its part needs no room for the movement.
-    const on = held(m.node), hinge = on ? null : HINGE.find(([re]) => re.test(m.node));
-    const rep = new Map(), cells = new Map(), root = new Map(m.used.map((k) => [k, k]));
-    const find = (k) => { while (root.get(k) !== k) { root.set(k, root.get(root.get(k))); k = root.get(k); } return k; };
-    if (cell) for (let t = 0; t < m.idx.length; t += 3) { root.set(find(m.idx[t]), find(m.idx[t + 1])); root.set(find(m.idx[t + 1]), find(m.idx[t + 2])); }
-    // Texture island borders stay where they are, or merging opens cracks there.
-    const rim = new Set();
-    if (cell) {
-      const edges = new Map();
-      for (let t = 0; t < m.idx.length; t += 3) for (let d = 0; d < 3; d++) { const a = m.idx[t + d], b = m.idx[t + (d + 1) % 3], e = a < b ? a * 1e6 + b : b * 1e6 + a; edges.set(e, (edges.get(e) || 0) + 1); }
-      for (const [e, n] of edges) if (n === 1) { rim.add(Math.floor(e / 1e6)); rim.add(e % 1e6); }
-    }
-    // Loose bits, joined by position across islands, and their skin area.
-    const bit = new Map(), area = new Map(), net = new Map();
-    if (thin) {
-      const up = new Map(), top = (s) => { while (up.get(s) !== s) { up.set(s, up.get(up.get(s))); s = up.get(s); } return s; };
-      const sp = new Map(m.used.map((k) => [k, spot(m.vert.get(k).P)]));
-      for (const s of sp.values()) up.set(s, s);
-      for (let t = 0; t < m.idx.length; t += 3) { const [a, b, c] = [0, 1, 2].map((d) => sp.get(m.idx[t + d])); up.set(top(a), top(b)); up.set(top(b), top(c)); }
-      for (const k of m.used) bit.set(k, top(sp.get(k)));
-      for (let t = 0; t < m.idx.length; t += 3) { const [a, b, c] = [0, 1, 2].map((d) => m.vert.get(m.idx[t + d]).P), u = b.map((x, i) => x - a[i]), v = c.map((x, i) => x - a[i]); const s = bit.get(m.idx[t]), F = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]]; area.set(s, (area.get(s) || 0) + Math.hypot(...F) / 2); const w = net.get(s) ?? net.set(s, [0, 0, 0]).get(s); F.forEach((c, i) => { w[i] += c / 2; }); }
-    }
-    // A closed lump's faces cancel out, a flush panel's add up. The rudder tip
-    // is a small closed cap too, but part of the outline: it lifts.
-    const lumps = new Set([...area].filter(([s, a]) => a < (/RUDDER|TAIL/.test(m.node) ? 0.02 : thin) && Math.hypot(...net.get(s)) < 0.7 * a).map(([s]) => s));
-    const specks = new Set([...area].filter(([, a]) => a < SPECK).map(([s]) => s));
-    const keepAll = specks.size === area.size;
-    // Parts smaller than a few cells (hinges) keep their full shape.
-    const span = Math.max(...[0, 1, 2].map((i) => { const q = m.used.map((k) => m.vert.get(k).P[i]); return q.reduce((a, b) => Math.max(a, b)) - q.reduce((a, b) => Math.min(a, b)); }));
-    const whole = !cell || span < cell * 8;
-    for (const k of m.used) {
-      if (whole || rim.has(k)) { rep.set(k, k); continue; }
-      // One vertex stands for a cell: same texture island, same facing.
-      const { P, N } = m.vert.get(k), ax = N.map(Math.abs), d = ax.indexOf(Math.max(...ax));
-      const c = `${find(k)},${d}${N[d] > 0},${P.map((q) => Math.floor(q / cell)).join()}`;
-      if (!cells.has(c)) cells.set(c, k);
-      rep.set(k, cells.get(c));
-    }
-    const slot = new Map(), idx = [];
+    const on = held(m.node), slot = new Map(), idx = [];
     for (let t = 0; t < m.idx.length; t += 3) {
-      if (!keepAll && specks.has(bit.get(m.idx[t]))) continue;
-      const q = [0, 1, 2].map((d) => rep.get(m.idx[t + d]));
-      if (q[0] === q[1] || q[1] === q[2] || q[0] === q[2]) continue;
-      if (!whole) {
-        // Merging can turn a sliver over: drop it, its neighbours cover the spot.
-        const face = (ks) => { const [a, b, c] = ks.map((k) => m.vert.get(k).P), u = b.map((x, i) => x - a[i]), v = c.map((x, i) => x - a[i]); return [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]]; };
-        const f0 = face([0, 1, 2].map((d) => m.idx[t + d])), f1 = face(q);
-        if (f0[0] * f1[0] + f0[1] * f1[1] + f0[2] * f1[2] < 0) continue;
-      }
-      for (const k of q) { if (!slot.has(k)) slot.set(k, slot.size); idx.push(slot.get(k)); }
+      if (m.keep && !m.keep[t / 3]) continue;
+      const v = m.idx.slice(t, t + 3);
+      for (const k of v) { if (!slot.has(k)) slot.set(k, slot.size); idx.push(slot.get(k)); }
     }
     if (!idx.length) throw new Error("nothing left of " + m.node);
     const block = Buffer.alloc(slot.size * m.stride), lo = [9e9, 9e9, 9e9], hi = [-9e9, -9e9, -9e9], po = m.attrs.POSITION.off - m.first;
     for (const [k, n] of slot) {
       buf.copy(block, n * m.stride, m.first + k * m.stride, m.first + (k + 1) * m.stride);
-      const { P, N } = m.vert.get(k), S = [0, 0, 0];
-      for (const M of spots.get(spot(P))) if (M[0] * N[0] + M[1] * N[1] + M[2] * N[2] > 0.2) for (let i = 0; i < 3; i++) S[i] += M[i];
-      const l = Math.hypot(...S) || 1, D = S.map((c) => c / l), miter = Math.min(1.6, 1 / Math.max(0.4, D[0] * N[0] + D[1] * N[1] + D[2] * N[2]));
-      const slim = thin && lumps.has(bit.get(k)), Q = P.map((c, i) => c + D[i] * (slim ? 0.004 : lift) * miter);
-      if (hinge && !slim) Q[hinge[2]] += Math.sign(Math.abs(N[hinge[2]]) > 0.2 ? N[hinge[2]] : 0) * Math.abs(hinge[1](P) - P[2]) * (hinge[2] === 0 ? Math.max(swing, Math.tan((RUDDER * Math.PI) / 180)) : swing);
+      let Q = m.vert.get(k).Q;
       if (on) {
-        turn(on.rot, Q).forEach((c, i) => { Q[i] = c + on.move[i]; });
+        Q = turn(on.rot, Q).map((c, i) => c + on.move[i]);
         for (const a of ["NORMAL", "TANGENT"]) if (m.attrs[a]) { const o = n * m.stride + m.attrs[a].off - m.first; turn(on.rot, i8(block, o)).forEach((c, i) => block.writeInt8(Math.round(Math.max(-1, Math.min(1, c)) * 127), o + i)); }
       }
       Q.forEach((c, i) => { block.writeFloatLE(c, n * m.stride + po + i * 4); const f = Math.fround(c); lo[i] = Math.min(lo[i], f); hi[i] = Math.max(hi[i], f); });
