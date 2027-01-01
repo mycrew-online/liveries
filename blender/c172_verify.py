@@ -107,7 +107,7 @@ if render_dir:
         stock[atlas] = m
     s = bpy.context.scene
     for o in s.objects:
-        if o.name.endswith("_check"):
+        if "_check" in o.name:  # one object per primitive: Blender adds .001, .002
             o.hide_render = False
             # Lift the decal 0.4 mm off the skin so Cycles sees it first (the
             # sim's decal pass needs no offset). Counter-clockwise sources:

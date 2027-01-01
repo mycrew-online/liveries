@@ -58,14 +58,29 @@ def split_atlas(objs):
             return None  # gear
         return "body"
 
+    def in_zones(zones, c, key):
+        s, ax = c.y - nose, abs(c.x)
+        return any(z.get("ax0", 0) <= ax <= z.get("ax1", 99) and z.get("s0", -9) <= s <= z.get("s1", 99)
+                   and z.get("z0", -99) <= c.z <= z.get("z1", 99) and z.get("key", "") in (key or "") for z in zones)
+
     out = []
     for o in objs:
         mw = o.matrix_world
-        for cls in ("body", "engine"):
+        keys = [scene.albedo_key(sl.material) for sl in o.material_slots]
+
+        def cls_of(f):
+            # Aircraft with zones in their reference file (business aircraft):
+            # engine and plan (wing) boxes there, everything else is body.
+            c = mw @ f.calc_center_median()
+            zones = g.get("zones")
+            if not zones:
+                return classify(c)
+            return next((k for k in ("engine", "plan") if in_zones(zones.get(k, []), c, keys[f.material_index])), "body")
+        for cls in ("body", "engine", "plan"):
             dup = o.copy(); dup.data = o.data.copy()
             bpy.context.scene.collection.objects.link(dup)
             bm = bmesh.new(); bm.from_mesh(dup.data)
-            drop = [f for f in bm.faces if classify(mw @ f.calc_center_median()) != cls]
+            drop = [f for f in bm.faces if cls_of(f) != cls]
             bmesh.ops.delete(bm, geom=drop, context="FACES")
             bm.to_mesh(dup.data); bm.free()
             if len(dup.data.polygons):
@@ -105,8 +120,8 @@ def math(nt, op, a, b):
     return n.outputs[0]
 
 
-def posmap_material(key, target_img, engine=False):
-    m = bpy.data.materials.new("POS_" + key + ("_engine" if engine else ""))
+def posmap_material(key, target_img, engine=False, plan=False):
+    m = bpy.data.materials.new("POS_" + key + ("_engine" if engine else "_plan" if plan else ""))
     m.use_nodes = True
     nt = m.node_tree
     for n in list(nt.nodes):
@@ -119,7 +134,14 @@ def posmap_material(key, target_img, engine=False):
     nt.links.new(geo.outputs["Position"], xyz.inputs[0])
     u = math(nt, "DIVIDE", math(nt, "SUBTRACT", math(nt, "SUBTRACT", xyz.outputs["Y"], ref["nose_y"]), ref["S0"]), ref["W"])
     v = math(nt, "DIVIDE", math(nt, "SUBTRACT", xyz.outputs["Z"], ref["Z0"]), ref["H"])
+    if plan:
+        # Wings: u, v in the plan frame (s, x), B = 0.5 marks the plan artwork.
+        F = ref["frames"]["plan"]
+        u = math(nt, "DIVIDE", math(nt, "SUBTRACT", math(nt, "SUBTRACT", xyz.outputs["Y"], ref["nose_y"]), F["S0"]), F["W"])
+        v = math(nt, "DIVIDE", math(nt, "SUBTRACT", xyz.outputs["X"], F["Z0"]), F["H"])
     port = math(nt, "GREATER_THAN", xyz.outputs["X"], 0.0)
+    if plan:
+        port = math(nt, "ADD", math(nt, "MULTIPLY", port, 0.0), 0.5)
     if engine:
         # Engine texels on a shared atlas: B = 0.375 port / 0.625 starboard
         # (body stays 1 / 0), so the compositor picks the engine artwork.
@@ -218,6 +240,60 @@ def fill_unbaked(users, px, size):
                 blk[inside] = np.stack([r, g, b, np.ones_like(r)], -1)[inside]
 
 
+def islands_on_top(users, px, size):
+    """Small hidden parts that reuse skin texels (Citation CJ4) must not win
+    them: write every island's own positions again, smallest surface first, so
+    the largest skin panels end up on top."""
+    jobs = []
+    for o, i in users:
+        me, mw = o.data, o.matrix_world
+        co = [mw @ v.co for v in me.vertices]
+        root = list(range(len(co)))
+
+        def find(a):
+            while root[a] != a:
+                root[a] = root[root[a]]
+                a = root[a]
+            return a
+        ps = [p for p in me.polygons if p.material_index == i]
+        for p in ps:
+            for v in p.vertices[1:]:
+                root[find(v)] = find(p.vertices[0])
+        area, faces = {}, {}
+        for p in ps:
+            k = find(p.vertices[0])
+            area[k] = area.get(k, 0) + sum((co[p.vertices[j]] - co[p.vertices[0]]).cross(co[p.vertices[j + 1]] - co[p.vertices[0]]).length / 2 for j in range(1, len(p.vertices) - 1))
+            faces.setdefault(k, []).append(p)
+        jobs += [(area[k], len(jobs), o, co, fs) for k, fs in faces.items()]
+    F = ref["frames"]["plan"]
+    for _, _, o, co, fs in sorted(jobs, key=lambda j: j[0]):
+        uv, cls = o.data.uv_layers["UVMap"].data, o.get("cls")
+        for p in fs:
+            pts = np.array([(uv[l].uv.x * size, uv[l].uv.y * size) for l in p.loop_indices])
+            ws = np.array([tuple(co[v]) for v in p.vertices])
+            for k in range(1, len(pts) - 1):
+                (ax, ay), (bx, by), (cx, cy) = pts[0], pts[k], pts[k + 1]
+                x0, y0 = max(int(min(ax, bx, cx)), 0), max(int(min(ay, by, cy)), 0)
+                x1, y1 = min(int(max(ax, bx, cx)) + 1, size), min(int(max(ay, by, cy)) + 1, size)
+                d = (by - cy) * (ax - cx) + (cx - bx) * (ay - cy)
+                if x0 >= x1 or y0 >= y1 or abs(d) < 1e-9:
+                    continue
+                gx, gy = np.meshgrid(np.arange(x0, x1) + 0.5, np.arange(y0, y1) + 0.5)
+                l0 = ((by - cy) * (gx - cx) + (cx - bx) * (gy - cy)) / d
+                l1 = ((cy - ay) * (gx - cx) + (ax - cx) * (gy - cy)) / d
+                inside = (l0 >= 0) & (l1 >= 0) & (l0 + l1 <= 1)
+                if not inside.any():
+                    continue
+                w = l0[..., None] * ws[0] + l1[..., None] * ws[k] + (1 - l0 - l1)[..., None] * ws[k + 1]
+                s_ = w[..., 1] - ref["nose_y"]
+                if cls == "plan":
+                    c = ((s_ - F["S0"]) / F["W"], (w[..., 0] - F["Z0"]) / F["H"], np.full_like(s_, 0.5))
+                else:
+                    port = (ws[:, 0].mean() > 0) * 1.0
+                    c = ((s_ - ref["S0"]) / ref["W"], (w[..., 2] - ref["Z0"]) / ref["H"], np.full_like(s_, 0.375 + 0.25 * (1 - port) if cls == "engine" else port))
+                px[y0:y1, x0:x1][inside] = np.stack([*c, np.ones_like(s_)], -1)[inside]
+
+
 groups = {}
 for o in objs:
     if (only_objs and not only_objs.search(o.name)) or (skip_objs and skip_objs.search(o.name)):
@@ -238,12 +314,13 @@ for key, users in sorted(groups.items()):
     tgt.pixels.foreach_set(np.zeros(size * size * 4, dtype=np.float32))
     mat = posmap_material(key, tgt)
     emat = posmap_material(key, tgt, engine=True)
+    pmat = posmap_material(key, tgt, plan=True) if ref.get("frames", {}).get("plan") else mat
     saved = [(o, i, o.material_slots[i].material) for o, i in users]
     for o, i in users:
-        o.material_slots[i].material = emat if o.get("cls") == "engine" else mat
+        o.material_slots[i].material = {"engine": emat, "plan": pmat}.get(o.get("cls"), mat)
     for o, _ in users:
         for sl in o.material_slots:
-            if sl.material not in (mat, emat) and sl.material and sl.material.use_nodes:
+            if sl.material not in (mat, emat, pmat) and sl.material and sl.material.use_nodes:
                 for n in sl.material.node_tree.nodes:
                     n.select = False
                 sl.material.node_tree.nodes.active = None
@@ -281,7 +358,9 @@ for key, users in sorted(groups.items()):
     px = np.empty(size * size * 4, dtype=np.float32)
     tgt.pixels.foreach_get(px)
     px = px.reshape(size, size, 4)
-    fill_unbaked([(o, i) for o, i in users if o in faces and o.get("cls") != "engine"], px, size)
+    fill_unbaked([(o, i) for o, i in users if o in faces and o.get("cls") not in ("engine", "plan")], px, size)
+    if ref["geom"].get("islands"):
+        islands_on_top([(o, i) for o, i in users if o in faces], px, size)
     others = [(o, k) for o in objs for k, sl in enumerate(o.material_slots)
               if scene.albedo_key(sl.material) == key and (o, k) not in users]
     others += [(o, i) for o, i in users if o not in faces]

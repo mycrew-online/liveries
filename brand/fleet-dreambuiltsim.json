@@ -1,0 +1,93 @@
+{
+  "brand": "dreambuiltsim",
+  "title": "DreamBuiltSim",
+  "creator": "WANTED.solutions s.r.o. | dreambuiltsim.com",
+  "version": "1.0.0",
+  "icao": "DBS",
+  "callsign": "DREAMBUILT",
+  "selcal": [
+    "BD-AC",
+    "BD-CE",
+    "BD-EF",
+    "BD-FG",
+    "BD-GH",
+    "BD-HJ",
+    "BD-JK",
+    "BD-KL",
+    "BD-LM",
+    "BD-MP",
+    "BD-PQ",
+    "BD-QR",
+    "BD-RS",
+    "BD-AS",
+    "BD-AF"
+  ],
+  "variants": {
+    "a": "Hex Cut",
+    "b": "Night Rig",
+    "c": "Split-Flap",
+    "d": "Big Dial",
+    "e": "Hold Short"
+  },
+  "types": {
+    "a319": {
+      "regs": [
+        "OK-DBA",
+        "OK-DBB",
+        "OK-DBC",
+        "OK-DBD",
+        "OK-DBE"
+      ]
+    },
+    "a320": {
+      "regs": [
+        "OK-DBF",
+        "OK-DBG",
+        "OK-DBH",
+        "OK-DBI",
+        "OK-DBJ"
+      ]
+    },
+    "a321": {
+      "regs": [
+        "OK-DBK",
+        "OK-DBL",
+        "OK-DBM",
+        "OK-DBN",
+        "OK-DBO"
+      ]
+    }
+  },
+  "fbw": {
+    "regs": [
+      "OK-DBU",
+      "OK-DBV",
+      "OK-DBW",
+      "OK-DBX",
+      "OK-DBY"
+    ],
+    "sharklet": {
+      "a": "#070707",
+      "b": "#f4f3ed",
+      "c": "#070707",
+      "d": "#070707",
+      "e": "#070707"
+    }
+  },
+  "fsltl": [
+    "fsltl-a319",
+    "fsltl-a320",
+    "fsltl-a321",
+    "fsltl-a20n",
+    "fsltl-lj25p",
+    "fsltl-c25c",
+    "fsltl-b350",
+    "fsltl-tbm9",
+    "fsltl-208b",
+    "fsltl-da62",
+    "fsltl-b738",
+    "fsltl-at76",
+    "fsltl-at75"
+  ],
+  "glass": true
+}

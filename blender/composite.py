@@ -8,7 +8,7 @@ Texels no mesh covers keep the template.
 
 blender -b --factory-startup --python blender/composite.py -- <posmap dir> <template dir> <art dir> <out dir> [white]
 """
-import bpy, glob, os, sys
+import bpy, glob, os, re, sys
 import numpy as np
 sys.path.insert(0, os.path.dirname(__file__))
 import scene
@@ -17,6 +17,7 @@ args = sys.argv[sys.argv.index("--") + 1:]
 pos_dir, tpl_dir, art_dir, out_dir = args[:4]
 white = float(args[4]) if len(args) > 4 else 0.92
 min_size = int(args[5]) if len(args) > 5 else 0  # upscale small templates
+upscale = re.compile(args[6] if len(args) > 6 else "")  # only these
 os.makedirs(out_dir, exist_ok=True)
 templates = scene.texture_from(tpl_dir)
 
@@ -59,6 +60,30 @@ def sample(art, u, v):
     return out
 
 
+# Glass painted on the skin (Learjet 25): boxes in the texture, as fractions
+# (left, top, right, bottom). Dark texels inside keep the template and get a
+# light frame, so the windows stay visible on dark paint.
+GLASS = {"ailear25": [(0.014, 0.01, 0.228, 0.192), (0.357, 0.214, 0.497, 0.24), (0.528, 0.896, 0.711, 0.93)]}
+for k in ("a319_cfm", "a320_cfm", "a320_cfml", "a321s_cfm"):  # cockpit windows
+    GLASS["faib_%s_t" % k] = [(0.722, 0.366, 0.906, 0.412), (0.03, 0.637, 0.148, 0.678)]
+GLASS["faib_737_800_t"] = [(0.008, 0.608, 0.15, 0.666), (0.14, 0.665, 0.28, 0.73)]
+GLASS["osp_atr_72_500_t"] = [(0.303, 0.027, 0.373, 0.047), (0.62, 0.027, 0.692, 0.047), (0.49, 0.001, 0.641, 0.06)]
+keep_glass = "glass" in args
+
+
+def glass_masks(key, base):
+    h, w = base.shape[:2]
+    lum = base[..., :3].mean(-1)
+    m = np.zeros((h, w), bool)
+    for x0, y0, x1, y1 in GLASS[key]:
+        box = np.s_[int((1 - y1) * h):int((1 - y0) * h), int(x0 * w):int(x1 * w)]
+        m[box] = lum[box] < (0.5 if "lear" in key else 0.65)
+    ring = m.copy()
+    for _ in range(max(1, w // 800)):
+        ring = ring | np.roll(ring, 1, 0) | np.roll(ring, -1, 0) | np.roll(ring, 1, 1) | np.roll(ring, -1, 1)
+    return m, ring & ~m
+
+
 art_cache = {}
 
 
@@ -81,7 +106,7 @@ for pos_path in sorted(glob.glob(os.path.join(pos_dir, "*.png"))):
     # Position maps may be baked smaller than the template; positions are
     # smooth across each UV island, so scaling them up is exact enough.
     tpl_img = bpy.data.images.load(tpl.filepath)
-    if tpl_img.size[0] < min_size:
+    if tpl_img.size[0] < min_size and upscale.search(key):
         tpl_img.scale(min_size, min_size)
     w, h = tpl_img.size
     pimg = bpy.data.images.load(pos_path)
@@ -102,17 +127,26 @@ for pos_path in sorted(glob.glob(os.path.join(pos_dir, "*.png"))):
     # B: 1 port / 0 starboard; on shared atlases engine texels are tagged
     # 0.375 port / 0.625 starboard and take the engine artwork.
     u, v, b = flat_pos[idx, 0], flat_pos[idx, 1], flat_pos[idx, 2]
-    eng = (b > 0.25) & (b < 0.75)
+    plan = np.abs(b - 0.5) < 0.03  # wings: plan-view artwork, no side
+    eng = (b > 0.25) & (b < 0.75) & ~plan
     side = np.where(eng, b < 0.5, b > 0.5)
     a = np.where(side[:, None], sample(port, u, v), sample(stbd, u, v))
     e_port, e_stbd = art("engine", "port"), art("engine", "stbd")
     if eng.any() and e_port is not None:
         ae = np.where(side[eng][:, None], sample(e_port, u[eng], v[eng]), sample(e_stbd, u[eng], v[eng]))
         a[eng] = ae
+    if plan.any():
+        p_art = art("plan", "port")
+        a[plan] = sample(p_art, u[plan], v[plan]) if p_art is not None else 0
     flat_base = base.reshape(-1, 4)
     b_lin = to_linear(flat_base[idx, :3])
     paint = to_linear(a[:, :3]) * b_lin / white
     alpha = a[:, 3:4]
+    if GLASS.get(key) and keep_glass:
+        glass, ring = (x.ravel()[idx] for x in glass_masks(key, base))
+        alpha = np.where(glass[:, None], 0, alpha)
+        b_lin = np.where(glass[:, None], b_lin * 1.5, b_lin)
+        paint = np.where(ring[:, None], 0.45, paint)
     flat_base[idx, :3] = to_srgb(b_lin * (1 - alpha) + paint * alpha)
     if "livery_albd" in key:
         # A decal sheet (FBW / Asobo neo): show only what the artwork paints,

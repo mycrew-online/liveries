@@ -19,6 +19,9 @@ const args = process.argv.slice(2);
 const fleet = JSON.parse(readFileSync(args[0], "utf8"));
 const only = args.includes("--only") ? args[args.indexOf("--only") + 1] : null;
 const skipTextures = args.includes("--skip-textures");
+// Only fill work/dds, no packaging: with --only, several builds can run side by
+// side; one --skip-textures run then writes the package.
+const texturesOnly = args.includes("--textures-only");
 
 const run = (cmd, a) => execFileSync(cmd, a, { stdio: ["ignore", "pipe", "pipe"], maxBuffer: 1 << 26 }).toString();
 const blender = (script, a) => {
@@ -67,6 +70,8 @@ Object.keys(fleet.variants).forEach((v, i) => {
     blender("neo_sheet.py", [sheetBase, "-", blank, "blank"]);
     run(TEXCONV, ["-nologo", "-y", "-f", "BC7_UNORM", "-m", "0", "-w", "512", "-h", "512", "-o", dds, blank]);
   }
+
+  if (texturesOnly) return;
 
   const folder = `${fleet.icao}_A32NX_${reg}`;
   const dir = join(air, folder);
@@ -137,6 +142,7 @@ function dirTmp(tex) { const d = join(tex, "..", "_small"); mkdirSync(d, { recur
 function walk(dir) {
   return readdirSync(dir, { withFileTypes: true }).flatMap((e) => e.isDirectory() ? walk(join(dir, e.name)) : [join(dir, e.name)]);
 }
+if (texturesOnly) process.exit(0);
 const files = walk(pkg).filter((f) => !/[\\/](layout|manifest)\.json$/.test(f));
 const content = files.map((f) => ({ path: relative(pkg, f).replaceAll("\\", "/"), size: statSync(f).size, date: Number(filetime(statSync(f).mtimeMs)) }));
 writeFileSync(join(pkg, "layout.json"), JSON.stringify({ content }, null, 2));

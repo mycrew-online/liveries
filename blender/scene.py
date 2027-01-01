@@ -69,7 +69,7 @@ def load_parts(folder):
     return keep
 
 
-LIVERY = re.compile(r"(fuse_\d|tail|stabs|wing_albd|sharklets|wingtip_fence|cowling|airframe_(fuselage|engines|wings|livery)_albd|^faib_\w+_t$|^ailear25$)")
+LIVERY = re.compile(r"(fuse_\d|tail|stabs|wing_albd|sharklets|wingtip_fence|cowling|airframe_(fuselage|engines|wings|livery)_albd|^faib_\w+_t$|^ailear25$|airframe_engine_albd|^osp_atr_72_500_t$|^(da62|cessna_208b_grandcaravanex)_airframe_(body|lod6|x6)_albd$|^tbm_930_airframe_plane_albd$|^(cessna_cj4|kingair350i|tbm_930)_airframe_(fuselage_)?lod\d_albd$)")
 
 
 def is_livery(key):

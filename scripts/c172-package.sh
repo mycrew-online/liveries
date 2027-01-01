@@ -10,16 +10,18 @@ set -e
 cd "$(dirname "$0")/.."
 W=$(cygpath -m "$PWD")
 B=scripts/blender-low.sh
-# BRAND=mycrew (default) or knktr picks the design set (designs/<brand>172.mjs).
+# BRAND=mycrew (default), knktr or dreambuiltsim picks the design set (designs/<brand>172.mjs).
 # variant:registration:livery name
 BRAND=${BRAND:-mycrew}
 case "$BRAND" in
 knktr) LIVERIES="a:OK-KTA:Pure b:OK-KTB:Christmas c:OK-KTC:MyCrew x KNKTR" OWNER=KNKTR ;;
+dreambuiltsim) LIVERIES="a:OK-DBP:Hex Cut b:OK-DBQ:Night Rig c:OK-DBR:Split-Flap d:OK-DBS:Big Dial e:OK-DBT:Hold Short" OWNER=DreamBuiltSim ;;
 *) LIVERIES="a:OK-MCA:Cheatline b:OK-MCB:Navy Tail c:OK-MCC:Hex Trail" OWNER=MyCrew ;;
 esac
 SRC=c172/PackageSources/SimObjects/Airplanes/asobo_c172sp_g1000/Liveries/$OWNER
 
-each() { echo "$LIVERIES" | sed 's/ \([a-z]\):/\n\1:/g'; }
+# ONLY=ab limits build to those variants, so several builds can run side by side.
+each() { echo "$LIVERIES" | sed 's/ \([a-z]\):/\n\1:/g' | grep "^[${ONLY:-a-z}]:"; }
 
 case "$1" in
 build)

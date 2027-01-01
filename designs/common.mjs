@@ -22,6 +22,7 @@ const FACES = [
   ["RedHat", "RedHatDisplay-VF.ttf", "100%"],
   ["Outfit", "Outfit-VF.ttf", "100%"],
   ["Fraunces", "Fraunces-VF.ttf", "100%"],
+  ["Oswald", "Oswald-VF.ttf", "100%"],
 ];
 export const FONT_CSS = FACES.map(([f, file, w]) =>
   `@font-face{font-family:"${f}";src:url(data:font/ttf;base64,${b64("brand/fonts/" + file)}) format("truetype");font-weight:100 900;font-stretch:${w}}`).join("");

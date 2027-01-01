@@ -18,6 +18,9 @@ const args = process.argv.slice(2);
 const fleet = JSON.parse(readFileSync(args[0], "utf8"));
 const only = args.includes("--only") ? args[args.indexOf("--only") + 1] : null;
 const skipTextures = args.includes("--skip-textures");
+// Only fill work/dds, no packaging: with --only, several builds can run side by
+// side; one --skip-textures run then writes the package.
+const texturesOnly = args.includes("--textures-only");
 
 const TYPES = {
   a319: { tag: "A319", base2020: "FNX_319_CFM", fallbacks: ["FNX_319_CFM\\texture", "FNX_320_CFM\\texture", "FNX_320_CFM\\texture.VC", "FNX_320_CFM\\texture.Cabin"] },
@@ -82,6 +85,8 @@ for (const l of liveries) {
       run(TEXCONV, ["-nologo", "-y", "-f", "BC7_UNORM", "-m", "0", "-o", dds, join(comp8, f)]);
     }
   }
+
+  if (texturesOnly) continue;
 
   // MSFS 2024: modular livery for FNX_32X.
   const names = textureNames(l.type);
@@ -155,6 +160,8 @@ ${fnx.replaceAll(" = ", "=")}
 `);
   writeFileSync(join(tex20, "texture.cfg"), "[fltsim]\n" + T.fallbacks.map((f, k) => `fallback.${k + 1}=..\\..\\${f}`).join("\n") + "\n");
 }
+
+if (texturesOnly) process.exit(0);
 
 // Package files: manifest.json and layout.json for both sims.
 function walk(dir) {
