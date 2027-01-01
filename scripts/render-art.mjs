@@ -31,7 +31,8 @@ mkdirSync(out, { recursive: true });
 const frames = ref.frames || {};
 const geom = ref.frames ? { ...ref.geom, frames } : ref.geom;
 let w, h;
-const browser = await chromium.launch({ channel: "msedge" });
+// LIVERY_CPU=1: draw without the GPU, for work beside a running sim.
+const browser = await chromium.launch({ channel: "msedge", args: process.env.LIVERY_CPU ? ["--disable-gpu"] : [] });
 const page = await browser.newPage({ viewport: { width: 100, height: 100 } });
 async function size(layer) {
   const F = frames[layer] || frames.body || FRAME;
@@ -56,9 +57,17 @@ async function shot(markup, file, flip, background = "", mask = "") {
 
 // Designs are drawn for the Fenix fuselage (crown at z = 3.215). Other models
 // sit higher or lower in their own space, so the design gets the geometry moved
-// by the difference and the drawing is moved back by the same amount.
+// by the difference and the drawing is moved back by the same amount. geom.scale
+// (ATR) also shrinks the drawing to a slimmer fuselage.
 const CROWN = 3.215;
 function shifted(fn, g) {
+  if (g.scale) {
+    const k = g.scale, S = (s) => s / k, Z = (z) => (z - g.crown) / k + CROWN, F = g.frames.body;
+    const mv = (b) => b && { s0: S(b.s0), s1: S(b.s1), z0: Z(b.z0), z1: Z(b.z1) };
+    const g2 = { ...g, L: S(g.L), finLE: S(g.finLE), finTE: S(g.finTE), crown: CROWN, belly: Z(g.belly), finTop: Z(g.finTop),
+      finProfile: g.finProfile.map(([z, a, b]) => [Z(z), S(a), S(b)]), engine: mv(g.engine) };
+    return fn(g2).replace(/viewBox="[^"]*"/, `viewBox="${S(F.S0)} ${-Z(F.Z0 + F.H)} ${F.W / k} ${F.H / k}"`);
+  }
   const dz = g.crown - CROWN;
   if (g.jet || g.frames || Math.abs(dz) < 1e-3) return fn(g); // bizjet designs use their own geometry
   const mv = (b) => b && { ...b, z0: b.z0 - dz, z1: b.z1 - dz };

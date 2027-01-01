@@ -28,14 +28,17 @@ PARTS = {
     "airframe": ["x0_FUSELAGE_1", "x0_FUSELAGE_2", "x0_HOOD", "x0_Hood_Cap", "x0_Hood_Oil_Cap",
                  "x0_cargo_door", "x0_Pilot_Door_Out_1", "x0_Pilot_Door_HingeUp_Out", "x0_Pilot_Door_HingeDown_Out",
                  "x0_TAIL", "x0_RUDDER", "x0_ELEVATOR", "x0_ELEVATOR_TRIM",
-                 "x0_Door_CoPilot_Out", "x0_Door_Copilot_HingeUp_Out", "x0_Door_Copilot_HingeDown_Out"],
+                 "x0_Door_CoPilot_Out", "x0_Door_Copilot_HingeUp_Out", "x0_Door_Copilot_HingeDown_Out",
+                 # Wings are their own stock models, like the copilot door: model space.
+                 "x0_WING_LEFT", "x0_WING_RIGHT", "x0_AILERON_LEFT", "x0_AILERON_RIGHT"],
     "door_copilot": [],
     # The sim showed nothing from model.tail; node-attached decals in
     # model.airframe (the pilot door) do show, so rudder, elevators and the
     # copilot door go there too.
     "tail": [],
-    "wing_left": ["x0_WING_LEFT", "x0_FLAP_LEFT", "x0_AILERON_LEFT"],
-    "wing_right": ["x0_WING_RIGHT", "x0_FLAP_RIGHT", "x0_AILERON_RIGHT"],
+    # Not packaged: model-space paint would stay behind when the flaps extend.
+    "wing_left": ["x0_FLAP_LEFT"],
+    "wing_right": ["x0_FLAP_RIGHT"],
 }
 SKIN = [n for names in PARTS.values() for n in names]
 # Fixed airframe skin: its decals sit in model.airframe's root scene, in
@@ -49,7 +52,8 @@ STATIC = {"x0_FUSELAGE_1", "x0_FUSELAGE_2", "x0_HOOD", "x0_Hood_Cap", "x0_TAIL",
           "x0_RUDDER", "x0_ELEVATOR", "x0_ELEVATOR_TRIM",
           # The copilot door lives in its own stock model, not the airframe:
           # attached decals land elsewhere, so it is model space too.
-          "x0_Door_CoPilot_Out", "x0_Door_Copilot_HingeUp_Out", "x0_Door_Copilot_HingeDown_Out"}
+          "x0_Door_CoPilot_Out", "x0_Door_Copilot_HingeUp_Out", "x0_Door_Copilot_HingeDown_Out",
+          "x0_WING_LEFT", "x0_WING_RIGHT", "x0_AILERON_LEFT", "x0_AILERON_RIGHT"}
 # The far LODs (LIVERY_LOD01+) are matched to the stock model's lower LODs,
 # which have no door/rudder nodes: node-attached decals there land at the
 # model origin. C172_ALL_STATIC=1 exports every decal in model space for them.
